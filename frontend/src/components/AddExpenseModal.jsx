@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+﻿import React, { useState } from "react";
+import Tesseract from "tesseract.js";
 import api from "../api/axios";
 
 const AddExpenseModal = ({ onClose }) => {
@@ -10,44 +11,172 @@ const AddExpenseModal = ({ onClose }) => {
     description: "",
     tags: ""
   });
-  const [billFile, setBillFile] = useState(null);
-  const [scanning, setScanning] = useState(false);
+  const [receiptFile, setReceiptFile] = useState(null);
+  const [ocrText, setOcrText] = useState("");
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const [isScanning, setIsScanning] = useState(false);
+  const [receiptError, setReceiptError] = useState("");
 
   const handleChange = (e) => {
     const { name, value } = e.target;
     setForm((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleScanBill = async () => {
-    if (!billFile) {
-      alert("Please choose a bill image first.");
-      return;
+  const parseReceiptText = (text) => {
+    const lines = text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    const lower = text.toLowerCase();
+    const keywordPattern = /(?:total(?: amount)?|grand total|amount due|amount payable|balance due|payable|net total|amount paid|total paid|subtotal|sale|bill total|invoice total|paid amount)/i;
+    const excludedContext = /(?:volume|qty|quantity|litre|liter|kg|g|ml|oz|pcs|item|phone|tel|date|time|gst|tax|mrp|order|cashier|table|receipt)/i;
+    const amountRegex = /(?:rs\.?|inr|₹)?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|\d+(?:\.[0-9]{1,2})?)(?!\s*(?:l|litre|liter|kg|g|ml|oz|pcs|qty|x|item|no|#))/gi;
+
+    const formatAmount = (num) => {
+      if (num === null || num === undefined || Number.isNaN(num)) return "";
+      return Number.isInteger(num) ? String(num) : num.toFixed(2);
+    };
+
+    const parseAmount = (raw) => {
+      const normalized = raw.replace(/,/g, "").trim();
+      const value = Number(normalized);
+      return Number.isFinite(value) ? value : null;
+    };
+
+    const isRealistic = (value) => value !== null && value >= 10 && value <= 100000;
+
+    const extractAmounts = (line) => {
+      const results = [];
+      let match;
+      while ((match = amountRegex.exec(line)) !== null) {
+        const value = parseAmount(match[1]);
+        if (isRealistic(value)) {
+          results.push({ value, raw: match[1] });
+        }
+      }
+      return results;
+    };
+
+    const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+    const highlightDetectedAmount = (rawText, selectedRaw) => {
+      if (!selectedRaw) return rawText;
+      const escaped = escapeRegExp(selectedRaw);
+      return rawText.replace(new RegExp(`\\b${escaped}\\b`, "g"), `>>${selectedRaw}<<`);
+    };
+
+    const chooseBestCandidate = (candidates) => {
+      if (!candidates.length) return null;
+      return candidates.reduce((max, current) => (current.value > max.value ? current : max), candidates[0]);
+    };
+
+    const keywordLines = lines.filter((line) => keywordPattern.test(line));
+    const lineMatches = keywordLines.map((line) => ({
+      line,
+      amounts: extractAmounts(line)
+    })).filter((entry) => entry.amounts.length > 0);
+
+    console.log("OCR parser: keyword lines", lineMatches);
+
+    if (lineMatches.length > 0) {
+      const bestLine = lineMatches[0];
+      const selected = chooseBestCandidate(bestLine.amounts);
+      const highlighted = highlightDetectedAmount(text, selected.raw);
+      console.log("OCR parser: selected keyword line amount", selected.value, "from line", bestLine.line);
+      return {
+        amount: formatAmount(selected.value),
+        description: lines.find((l) => !excludedContext.test(l)) || "Receipt expense",
+        paymentMethod: /upi|gpay|phonepe|paytm|bhim/.test(lower)
+          ? "UPI/GPay"
+          : /visa|mastercard|maestro|rupay|card|debit|credit/.test(lower)
+          ? "Card"
+          : /cash/.test(lower)
+          ? "Cash"
+          : "Other",
+        debug: {
+          allNumbers: lines.flatMap((line) => extractAmounts(line).map((item) => item.value)),
+          selectedLine: bestLine.line,
+          selectedRaw: selected.raw,
+          highlightedText: highlighted
+        }
+      };
     }
+
+    const allCandidates = lines
+      .filter((line) => !excludedContext.test(line))
+      .flatMap((line) => extractAmounts(line))
+      .filter((item) => item.value !== null);
+
+    const selectedFallback = allCandidates.length > 0 ? chooseBestCandidate(allCandidates) : null;
+    console.log("OCR parser: fallback numbers", allCandidates.map((item) => item.value));
+
+    const highlightedFallback = selectedFallback
+      ? highlightDetectedAmount(text, selectedFallback.raw)
+      : text;
+
+    return {
+      amount: selectedFallback ? formatAmount(selectedFallback.value) : "",
+      description: lines.find((l) => !excludedContext.test(l)) || "Receipt expense",
+      paymentMethod: /upi|gpay|phonepe|paytm|bhim/.test(lower)
+        ? "UPI/GPay"
+        : /visa|mastercard|maestro|rupay|card|debit|credit/.test(lower)
+        ? "Card"
+        : /cash/.test(lower)
+        ? "Cash"
+        : "Other",
+      debug: {
+        allNumbers: allCandidates.map((item) => item.value),
+        selectedLine: selectedFallback ? lines.find((line) => line.includes(selectedFallback.raw)) : null,
+        selectedRaw: selectedFallback ? selectedFallback.raw : null,
+        highlightedText: highlightedFallback
+      }
+    };
+  };
+  const scanReceipt = async (file) => {
+    setReceiptError("");
+    setOcrText("");
+    setOcrProgress(0);
+    setIsScanning(true);
+
     try {
-      setScanning(true);
-      const fd = new FormData();
-      fd.append("bill", billFile);
-
-      const res = await api.post("/ocr/scan-bill", fd, {
-        headers: { "Content-Type": "multipart/form-data" }
+      const { data } = await Tesseract.recognize(file, "eng", {
+        logger: (message) => {
+          if (message?.progress != null) {
+            setOcrProgress(Math.round(message.progress * 100));
+          }
+        }
       });
+      const text = data.text || "";
+      const parsed = parseReceiptText(text);
+      console.log("Receipt parser debug:", parsed.debug);
 
-      if (res.data.success) {
-        setForm((prev) => ({
-          ...prev,
-          amount: prev.amount || res.data.amount,
-          category: res.data.category,
-          description: prev.description || res.data.description
-        }));
-      } else {
-        alert("Could not read bill");
+      setOcrText(parsed.debug?.highlightedText || text);
+
+      if (parsed.amount) {
+        setForm((prev) => ({ ...prev, amount: parsed.amount }));
+      }
+      if (parsed.description) {
+        setForm((prev) => ({ ...prev, description: parsed.description }));
+      }
+      if (parsed.paymentMethod) {
+        setForm((prev) => ({ ...prev, paymentMethod: parsed.paymentMethod }));
       }
     } catch (err) {
-      console.error(err);
-      alert("Error scanning bill");
+      console.error("Receipt OCR error", err);
+      setReceiptError(
+        `Unable to scan receipt. ${err?.message ? err.message : "Try a clearer photo or a different image format."}`
+      );
     } finally {
-      setScanning(false);
+      setIsScanning(false);
     }
+  };
+
+  const handleReceiptChange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    setReceiptFile(file);
+    await scanReceipt(file);
   };
 
   const handleSave = async () => {
@@ -66,11 +195,12 @@ const AddExpenseModal = ({ onClose }) => {
           ? form.tags.split(",").map((t) => t.trim()).filter(Boolean)
           : []
       });
+      window.dispatchEvent(new Event("expenseAdded"));
       alert("Expense saved");
       onClose();
-    } catch (err) {
-      console.error(err);
-      alert("Error saving expense (are you logged in?)");
+    } catch (error) {
+      console.error(error);
+      alert("Error saving expense");
     }
   };
 
@@ -78,6 +208,22 @@ const AddExpenseModal = ({ onClose }) => {
     <div className="modal-overlay">
       <div className="modal">
         <h2>Add New Expense</h2>
+
+        <div className="form-group">
+          <label>Upload Receipt</label>
+          <div className="receipt-upload">
+            <input type="file" accept="image/*" onChange={handleReceiptChange} />
+            <span className="receipt-hint">Use a clear PNG/JPEG receipt photo with readable text for best results.</span>
+            {receiptFile && (
+              <div className="receipt-summary">
+                <span>{receiptFile.name}</span>
+                <span>{isScanning ? `Scanning: ${ocrProgress}%` : ocrText ? "Scan complete" : "Ready to scan"}</span>
+              </div>
+            )}
+            {receiptError && <div className="error-text">{receiptError}</div>}
+            {ocrText && <pre className="receipt-preview">{ocrText.trim().slice(0, 400)}</pre>}
+          </div>
+        </div>
 
         <div className="form-group">
           <label>Amount (₹)</label>
@@ -92,11 +238,7 @@ const AddExpenseModal = ({ onClose }) => {
 
         <div className="form-group">
           <label>Category</label>
-          <select
-            name="category"
-            value={form.category}
-            onChange={handleChange}
-          >
+          <select name="category" value={form.category} onChange={handleChange}>
             <option>Food & Dining</option>
             <option>Travel & Transport</option>
             <option>Books & Stationery</option>
@@ -109,21 +251,12 @@ const AddExpenseModal = ({ onClose }) => {
 
         <div className="form-group">
           <label>Date</label>
-          <input
-            type="date"
-            name="date"
-            value={form.date}
-            onChange={handleChange}
-          />
+          <input type="date" name="date" value={form.date} onChange={handleChange} />
         </div>
 
         <div className="form-group">
           <label>Payment Method</label>
-          <select
-            name="paymentMethod"
-            value={form.paymentMethod}
-            onChange={handleChange}
-          >
+          <select name="paymentMethod" value={form.paymentMethod} onChange={handleChange}>
             <option>Cash</option>
             <option>UPI/GPay</option>
             <option>Card</option>
@@ -151,23 +284,6 @@ const AddExpenseModal = ({ onClose }) => {
             onChange={handleChange}
             placeholder="friends, exam, birthday"
           />
-        </div>
-
-        <div className="form-group">
-          <label>Scan Bill (auto-fill)</label>
-          <input
-            type="file"
-            accept="image/*"
-            onChange={(e) => setBillFile(e.target.files[0] || null)}
-          />
-          <button
-            className="secondary-button"
-            style={{ marginTop: "0.4rem" }}
-            onClick={handleScanBill}
-            disabled={scanning}
-          >
-            {scanning ? "Scanning..." : "Scan Bill & Auto-fill"}
-          </button>
         </div>
 
         <div className="modal-actions">

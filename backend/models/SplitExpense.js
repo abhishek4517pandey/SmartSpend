@@ -1,22 +1,16 @@
 import mongoose from "mongoose";
 
-const participantSchema = new mongoose.Schema({
-  person: {
-    type: mongoose.Schema.Types.ObjectId,
-    ref: "Person",
-    required: true
-  },
-  share: { type: Number, required: true }
-});
-
 const splitExpenseSchema = new mongoose.Schema(
   {
-    user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     description: { type: String, required: true },
     totalAmount: { type: Number, required: true },
     date: { type: Date, default: Date.now },
-    paidBy: { type: mongoose.Schema.Types.ObjectId, ref: "Person", required: true },
-    participants: [participantSchema]
+    paidBy: { type: String, required: true }, // Name of the person who paid
+    participants: [{ type: String, required: true }], // Array of participant names
+    sharePerPerson: { type: Number, required: true }, // totalAmount / participants.length
+    // Keep backward compatibility
+    paidByOld: { type: String, enum: ["A", "B"] }, // For migration
+    sharePerStudent: { type: Number } // For migration
   },
   { timestamps: true }
 );

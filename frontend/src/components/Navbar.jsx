@@ -1,31 +1,12 @@
-import React, { useContext, useEffect, useState } from "react";
+import React, { useState, useContext } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import AddExpenseModal from "./AddExpenseModal.jsx";
-import Chatbot from "./Chatbot.jsx";
-import { AuthContext } from "../AuthContext.jsx";
+import { AuthContext } from "../context/AuthContext.jsx";
 
-const Navbar = () => {
+const Navbar = ({ theme, toggleTheme }) => {
   const [showAddModal, setShowAddModal] = useState(false);
-  const [showChatbot, setShowChatbot] = useState(false);
-  const [theme, setTheme] = useState("dark");
-  const { user, logout } = useContext(AuthContext);
   const navigate = useNavigate();
-
-  useEffect(() => {
-    const saved = localStorage.getItem("smartspend-theme");
-    const initial = saved === "peach" ? "peach" : "dark";
-    setTheme(initial);
-    document.body.setAttribute("data-theme", initial);
-  }, []);
-
-  useEffect(() => {
-    document.body.setAttribute("data-theme", theme);
-    localStorage.setItem("smartspend-theme", theme);
-  }, [theme]);
-
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === "dark" ? "peach" : "dark"));
-  };
+  const { user, logout } = useContext(AuthContext);
 
   const handleLogout = () => {
     logout();
@@ -37,57 +18,59 @@ const Navbar = () => {
       <header className="navbar">
         <div className="navbar-left">
           <div className="logo-circle">₹</div>
-          <span className="logo-text">SMARTSPEND</span>
+          <span className="logo-text">SmartSpend</span>
         </div>
-
         <nav className="navbar-middle">
-          <NavLink to="/dashboard" className="nav-link">
+          <NavLink to="/" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>
+            Home
+          </NavLink>
+          <NavLink to="/dashboard" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>
             Dashboard
           </NavLink>
-          <NavLink to="/expenses" className="nav-link">
+          <NavLink to="/expenses" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>
             Expenses
           </NavLink>
-          <NavLink to="/budget" className="nav-link">
+          <NavLink to="/budget" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>
             Budget
           </NavLink>
-          <NavLink to="/split" className="nav-link">
+          <NavLink to="/split" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>
             Split View
           </NavLink>
-          <NavLink to="/people" className="nav-link">
-            People
-          </NavLink>
-          <NavLink to="/profile" className="nav-link">
+          <NavLink to="/profile" className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>
             Profile
           </NavLink>
         </nav>
-
         <div className="navbar-right">
           <button className="theme-toggle" onClick={toggleTheme}>
-            {theme === "dark" ? "Peach Theme" : "Dark Theme"}
+            {theme === "dark" ? "☀️" : "🌙"}
           </button>
-          <button
-            className="secondary-button"
-            onClick={() => setShowChatbot((s) => !s)}
-          >
-            Ask AI
-          </button>
+          {user ? (
+            <>
+              <span className="nav-user">{user.name}</span>
+              <button className="secondary-button" onClick={handleLogout}>
+                Logout
+              </button>
+            </>
+          ) : (
+            <>
+              <NavLink to="/login" className="nav-link">
+                Login
+              </NavLink>
+              <NavLink to="/register" className="nav-link">
+                Register
+              </NavLink>
+            </>
+          )}
           <button
             className="primary-button"
             onClick={() => setShowAddModal(true)}
           >
             + Add Expense
           </button>
-          <span style={{ fontSize: "0.8rem", marginLeft: "0.4rem" }}>
-            {user?.username}
-          </span>
-          <button className="secondary-button" onClick={handleLogout}>
-            Logout
-          </button>
         </div>
       </header>
 
       {showAddModal && <AddExpenseModal onClose={() => setShowAddModal(false)} />}
-      {showChatbot && <Chatbot onClose={() => setShowChatbot(false)} />}
     </>
   );
 };

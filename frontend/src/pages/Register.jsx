@@ -1,14 +1,12 @@
-import React, { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import React, { useState, useContext } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import api from "../api/axios";
+import { AuthContext } from "../context/AuthContext.jsx";
 
 const Register = () => {
-  const [form, setForm] = useState({
-    username: "",
-    email: "",
-    password: ""
-  });
-  const [loading, setLoading] = useState(false);
+  const [form, setForm] = useState({ name: "", email: "", password: "" });
+  const [error, setError] = useState("");
+  const { login } = useContext(AuthContext);
   const navigate = useNavigate();
 
   const handleChange = (e) => {
@@ -18,42 +16,47 @@ const Register = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.username || !form.email || !form.password) {
-      alert("Please fill all fields");
-      return;
-    }
+    setError("");
+
     try {
-      setLoading(true);
-      await api.post("/auth/register", form);
-      alert("Registration successful. Please login.");
-      navigate("/login");
+      const res = await api.post("/auth/register", form);
+      login(res.data.user, res.data.token);
+      navigate("/profile");
     } catch (err) {
       console.error(err);
-      alert(
-        err.response?.data?.message ||
-          "Registration failed. Try a different username/email."
-      );
-    } finally {
-      setLoading(false);
+      setError(err.response?.data?.message || "Registration failed");
     }
   };
 
   return (
-    <div className="page">
-      <div className="auth-card">
-        <h1 style={{ marginBottom: "0.5rem" }}>Register</h1>
-        <p className="subtitle">Create your SmartSpend account.</p>
-        <form onSubmit={handleSubmit} className="form-grid">
-          <div className="form-group full-width">
-            <label>Username</label>
-            <input
-              name="username"
-              value={form.username}
-              onChange={handleChange}
-              placeholder="yourname"
-            />
+    <div className="page auth-page">
+      <div className="auth-grid">
+        <div className="auth-hero-panel">
+          <div className="auth-hero-badge">Join SmartSpend</div>
+          <h1>Create your account and master your spending.</h1>
+          <p className="auth-hero-copy">
+            Save your profile, budget goals, and expenses in a secure, easy-to-use dashboard.
+          </p>
+          <div className="auth-feature-list">
+            <p>✓ Fast onboarding</p>
+            <p>✓ Budget planning tools</p>
+            <p>✓ Export ready financial reports</p>
           </div>
-          <div className="form-group full-width">
+        </div>
+
+        <div className="auth-card">
+          <h1>Create account</h1>
+          <p className="subtitle">Register and save your profile, budget, and expenses.</p>
+          <form className="auth-form" onSubmit={handleSubmit}>
+            <label>Name</label>
+            <input
+              type="text"
+              name="name"
+              value={form.name}
+              onChange={handleChange}
+              placeholder="Your full name"
+              required
+            />
             <label>Email</label>
             <input
               type="email"
@@ -61,30 +64,26 @@ const Register = () => {
               value={form.email}
               onChange={handleChange}
               placeholder="you@example.com"
+              required
             />
-          </div>
-          <div className="form-group full-width">
             <label>Password</label>
             <input
               type="password"
               name="password"
               value={form.password}
               onChange={handleChange}
-              placeholder="Create a strong password"
+              placeholder="Choose a secure password"
+              required
             />
-          </div>
-          <button
-            type="submit"
-            className="primary-button"
-            disabled={loading}
-            style={{ marginTop: "0.5rem" }}
-          >
-            {loading ? "Registering..." : "Register"}
-          </button>
-        </form>
-        <p style={{ marginTop: "0.75rem", fontSize: "0.85rem" }}>
-          Already have an account? <Link to="/login">Login</Link>
-        </p>
+
+            {error && <div className="error-text">{error}</div>}
+
+            <button type="submit" className="primary-button">Register</button>
+          </form>
+          <p className="auth-actions">
+            Already have an account? <Link to="/login">Login</Link>
+          </p>
+        </div>
       </div>
     </div>
   );

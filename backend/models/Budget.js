@@ -7,8 +7,7 @@ const categoryBudgetSchema = new mongoose.Schema({
 
 const budgetSchema = new mongoose.Schema(
   {
-    user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-    month: Number,
+    month: Number, // 1-12
     year: Number,
     totalBudget: Number,
     categoryBudgets: [categoryBudgetSchema]
@@ -16,6 +15,7 @@ const budgetSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Simplest approach: one active budget (latest)
 const Budget = mongoose.model("Budget", budgetSchema);
 
 export default Budget;

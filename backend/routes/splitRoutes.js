@@ -1,68 +1,71 @@
 import express from "express";
 import SplitExpense from "../models/SplitExpense.js";
-import auth from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
 // GET all split expenses
-router.get("/", auth, async (req, res) => {
+router.get("/", async (req, res) => {
   try {
-    const splits = await SplitExpense.find({ user: req.userId })
-      .populate("paidBy")
-      .populate("participants.person")
-      .sort({ date: -1 });
+    const splits = await SplitExpense.find().sort({ date: -1 });
     res.json(splits);
   } catch (err) {
     console.error("Error fetching split expenses:", err);
-    res
-      .status(500)
-      .json({ message: "Error fetching split expenses", error: err.message });
+    res.status(500).json({ message: "Error fetching split expenses" });
   }
 });
 
 // POST create split expense
-router.post("/", auth, async (req, res) => {
+router.post("/", async (req, res) => {
   try {
-    const { description, totalAmount, date, paidById, participantIds } = req.body;
+    console.log("Split expense request body:", req.body);
 
-    if (!description || !totalAmount || !paidById || !participantIds?.length) {
-      return res.status(400).json({ message: "Missing fields" });
+    const description = String(req.body.description || "").trim();
+    const paidBy = String(req.body.paidBy || "").trim();
+    const participants = Array.isArray(req.body.participants)
+      ? req.body.participants.map((p) => String(p || "").trim()).filter(Boolean)
+      : [];
+    const totalAmount = Number(req.body.totalAmount);
+    const date = req.body.date ? new Date(req.body.date) : new Date();
+
+    if (!description) {
+      return res.status(400).json({ message: "Description is required" });
     }
 
-    // make sure payer is part of participants
-    const uniqueIds = Array.from(new Set(participantIds));
-    if (!uniqueIds.includes(paidById)) uniqueIds.push(paidById);
+    if (isNaN(totalAmount) || totalAmount <= 0) {
+      return res.status(400).json({ message: "Total amount must be a number greater than zero" });
+    }
 
-    const amount = Number(totalAmount);
-    const peopleCount = uniqueIds.length;
-    const share = amount / peopleCount;
+    if (!paidBy) {
+      return res.status(400).json({ message: "PaidBy is required" });
+    }
 
-    const participants = uniqueIds.map((id) => ({
-      person: id,
-      share
-    }));
+    if (!participants || participants.length < 2) {
+      return res.status(400).json({ message: "At least 2 participants required" });
+    }
+
+    if (!participants.includes(paidBy)) {
+      return res.status(400).json({ message: "The person who paid must be a participant" });
+    }
+
+    const sharePerPerson = totalAmount / participants.length;
 
     const split = new SplitExpense({
-      user: req.userId,
       description,
-      totalAmount: amount,
-      date: date || new Date(),
-      paidBy: paidById,
-      participants
+      totalAmount,
+      date,
+      paidBy,
+      participants,
+      sharePerPerson,
+      // Backward compatibility
+      paidByOld: paidBy === "Student A" ? "A" : paidBy === "Student B" ? "B" : null,
+      sharePerStudent: participants.length === 2 ? sharePerPerson : null,
     });
 
     const saved = await split.save();
-
-    // populate references in two steps
-    await saved.populate("paidBy");
-    await saved.populate("participants.person");
-
     res.status(201).json(saved);
   } catch (err) {
     console.error("Error creating split expense:", err);
-    res
-      .status(400)
-      .json({ message: "Error creating split expense", error: err.message });
+    res.status(500).json({ message: "Error creating split expense" });
   }
 });
 

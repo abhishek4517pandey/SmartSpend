@@ -1,16 +1,15 @@
 import express from "express";
 import Expense from "../models/Expense.js";
-import auth from "../middleware/authMiddleware.js";
+import { authMiddleware } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-/**
- * GET /api/expenses
- * Get all expenses for the logged-in user
- */
-router.get("/", auth, async (req, res) => {
+// GET all expenses for the logged-in user
+router.get("/", authMiddleware, async (req, res) => {
+  console.log("GET /expenses: req.user.id =", req.user.id);
   try {
-    const expenses = await Expense.find({ user: req.userId }).sort({ date: -1 });
+    const expenses = await Expense.find({ userId: req.user.id }).sort({ date: -1 });
+    console.log("GET /expenses: Found", expenses.length, "expenses for user", req.user.id);
     res.json(expenses);
   } catch (err) {
     console.error("Error fetching expenses:", err);
@@ -18,29 +17,24 @@ router.get("/", auth, async (req, res) => {
   }
 });
 
-/**
- * POST /api/expenses
- * Create a new expense for the logged-in user
- */
-router.post("/", auth, async (req, res) => {
+// POST create expense
+router.post("/", authMiddleware, async (req, res) => {
+  console.log("POST /expenses: req.user.id =", req.user.id);
   try {
     const { amount, category, date, paymentMethod, description, tags } = req.body;
 
-    if (!amount || !category) {
-      return res.status(400).json({ message: "Amount and category are required" });
-    }
-
     const expense = new Expense({
-      user: req.userId,
       amount,
       category,
       date,
       paymentMethod,
       description,
-      tags
+      tags,
+      userId: req.user.id
     });
 
     const saved = await expense.save();
+    console.log("POST /expenses: Created expense with id", saved._id, "for user", req.user.id);
     res.status(201).json(saved);
   } catch (err) {
     console.error("Error creating expense:", err);
@@ -48,27 +42,43 @@ router.post("/", auth, async (req, res) => {
   }
 });
 
-/**
- * DELETE /api/expenses/:id
- * Delete a specific expense belonging to the logged-in user
- */
-router.delete("/:id", auth, async (req, res) => {
+// PUT update expense
+router.put("/:id", authMiddleware, async (req, res) => {
   try {
-    const { id } = req.params;
-
-    const deleted = await Expense.findOneAndDelete({
-      _id: id,
-      user: req.userId
-    });
-
-    if (!deleted) {
+    const expense = await Expense.findOne({ _id: req.params.id, userId: req.user.id });
+    if (!expense) {
       return res.status(404).json({ message: "Expense not found" });
     }
 
-    res.json({ message: "Expense deleted", id });
+    const { amount, category, date, paymentMethod, description, tags } = req.body;
+    expense.amount = amount;
+    expense.category = category;
+    expense.date = date;
+    expense.paymentMethod = paymentMethod;
+    expense.description = description;
+    expense.tags = tags;
+
+    const updated = await expense.save();
+    res.json(updated);
+  } catch (err) {
+    console.error("Error updating expense:", err);
+    res.status(400).json({ message: "Error updating expense" });
+  }
+});
+
+// DELETE expense
+router.delete("/:id", authMiddleware, async (req, res) => {
+  try {
+    const expense = await Expense.findOne({ _id: req.params.id, userId: req.user.id });
+    if (!expense) {
+      return res.status(404).json({ message: "Expense not found" });
+    }
+
+    await expense.deleteOne();
+    res.json({ message: "Expense deleted" });
   } catch (err) {
     console.error("Error deleting expense:", err);
-    res.status(500).json({ message: "Error deleting expense" });
+    res.status(400).json({ message: "Error deleting expense" });
   }
 });
 

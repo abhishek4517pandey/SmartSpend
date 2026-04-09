@@ -1,333 +1,329 @@
-import React, { useEffect, useState, useMemo } from "react";
+﻿import React, { useEffect, useState, useMemo } from "react";
 import api from "../api/axios";
+import { calculateBalances, getIndividualSummaries, formatCurrency } from "../utils/splitUtils";
 
 const SplitView = () => {
-  const [people, setPeople] = useState([]);
   const [splits, setSplits] = useState([]);
-
   const [form, setForm] = useState({
     description: "",
     totalAmount: "",
     date: new Date().toISOString().slice(0, 10),
-    paidById: "",
-    participantIds: []
+    paidBy: "",
+    participants: ["", ""],
+    newParticipant: "",
   });
 
-  // Load people and split expenses
-  const loadPeople = async () => {
-    try {
-      const res = await api.get("/people");
-      setPeople(res.data || []);
-    } catch (err) {
-      console.error(err);
-      alert("Error loading people for split view");
-    }
-  };
-
-  const loadSplits = async () => {
+  const fetchSplits = async () => {
     try {
       const res = await api.get("/split-expenses");
-      setSplits(res.data || []);
+      setSplits(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       console.error(err);
-      alert("Error loading split expenses");
+      setSplits([]);
     }
   };
 
   useEffect(() => {
-    loadPeople();
-    loadSplits();
+    fetchSplits();
   }, []);
 
-  // Form handlers
-  const handleInputChange = (e) => {
+  const balanceData = useMemo(() => calculateBalances(splits), [splits]);
+  const individualSummaries = useMemo(
+    () => getIndividualSummaries(balanceData?.balances || {}),
+    [balanceData]
+  );
+
+  const safeParticipants = Array.isArray(form.participants) ? form.participants : [];
+  const validParticipants = safeParticipants.filter((p) => p?.trim());
+  const shareCount = validParticipants.length;
+  const shareAmount = shareCount > 0 && Number(form.totalAmount) > 0
+    ? Number(form.totalAmount) / shareCount
+    : 0;
+
+  const handleChange = (e) => {
     const { name, value } = e.target;
     setForm((prev) => ({ ...prev, [name]: value }));
   };
 
-  const toggleParticipant = (id) => {
+  const handleParticipantChange = (index, value) => {
     setForm((prev) => {
-      const set = new Set(prev.participantIds);
-      if (set.has(id)) set.delete(id);
-      else set.add(id);
-      return { ...prev, participantIds: Array.from(set) };
+      const participants = Array.isArray(prev.participants) ? [...prev.participants] : [];
+      participants[index] = value;
+      return { ...prev, participants };
+    });
+  };
+
+  const addParticipant = () => {
+    if (form.newParticipant?.trim()) {
+      setForm((prev) => {
+        const participants = Array.isArray(prev.participants) ? [...prev.participants] : [];
+        return {
+          ...prev,
+          participants: [...participants, prev.newParticipant.trim()],
+          newParticipant: "",
+        };
+      });
+    }
+  };
+
+  const removeParticipant = (index) => {
+    setForm((prev) => {
+      const participants = Array.isArray(prev.participants) ? prev.participants.filter((_, i) => i !== index) : [];
+      const removedParticipant = Array.isArray(prev.participants) ? prev.participants[index] : "";
+      return {
+        ...prev,
+        participants,
+        paidBy: prev.paidBy === removedParticipant ? "" : prev.paidBy,
+      };
     });
   };
 
   const handleSave = async () => {
     if (!form.description.trim() || !form.totalAmount) {
-      alert("Enter description and total amount");
+      alert("Please enter description and amount");
       return;
     }
-    if (!form.paidById) {
-      alert("Select who paid");
+
+    const validParticipantsList = validParticipants;
+    if (validParticipantsList.length < 2) {
+      alert("Please add at least 2 participants");
       return;
     }
-    if (!form.participantIds.length) {
-      alert("Select at least one participant");
+
+    if (!form.paidBy || !validParticipantsList.includes(form.paidBy)) {
+      alert("Please select who paid from the participants");
+      return;
+    }
+
+    const totalAmount = Number(form.totalAmount);
+    if (isNaN(totalAmount) || totalAmount <= 0) {
+      alert("Please enter a valid amount greater than zero");
       return;
     }
 
     try {
-      await api.post("/split-expenses", {
-        description: form.description,
-        totalAmount: Number(form.totalAmount),
+      const payload = {
+        description: form.description.trim(),
+        totalAmount,
         date: form.date,
-        paidById: form.paidById,
-        participantIds: form.participantIds
-      });
-      alert("Shared expense saved");
+        paidBy: String(form.paidBy).trim(),
+        participants: validParticipantsList,
+      };
+
+      console.log("Saving split expense:", payload);
+
+      await api.post("/split-expenses", payload);
+
+      alert("Shared expense saved successfully!");
       setForm({
         description: "",
         totalAmount: "",
         date: new Date().toISOString().slice(0, 10),
-        paidById: "",
-        participantIds: []
+        paidBy: "",
+        participants: ["", ""],
+        newParticipant: "",
       });
-      loadSplits();
+      fetchSplits();
     } catch (err) {
       console.error(err);
       alert("Error saving split expense");
     }
   };
 
-  // Person lookup map
-  const personMap = useMemo(() => {
-    const m = {};
-    people.forEach((p) => {
-      m[p._id] = p;
-    });
-    return m;
-  }, [people]);
+  const summaryParticipants = Array.isArray(balanceData.participants) ? balanceData.participants : [];
+  const simplifiedBalances = Array.isArray(balanceData.simplifiedBalances) ? balanceData.simplifiedBalances : [];
+  const totalExpenses = Number(balanceData.totalExpenses) || 0;
+  const totalAmount = Number(balanceData.totalAmount) || 0;
 
-  // 1) NET BALANCES: +ve => others owe them, -ve => they owe others
-  const balances = useMemo(() => {
-    const bal = {};
-    splits.forEach((s) => {
-      const payerId = s.paidBy?._id;
-      const total = s.totalAmount || 0;
-
-      s.participants.forEach((p) => {
-        const personId = p.person?._id;
-        const share = p.share || 0;
-        if (!personId) return;
-
-        if (!bal[personId]) bal[personId] = 0;
-
-        if (personId === payerId) {
-          // Payer paid full total but owes only their share
-          bal[personId] += total - share;
-        } else {
-          // Participant owes their share to payer
-          bal[personId] -= share;
-        }
-      });
-    });
-    return bal;
-  }, [splits]);
-
-  // 2) CALCULATE PAIRWISE TRANSFERS LIKE SPLITWISE
-  // Take net balances and convert to "A owes B ₹X"
-  const transfers = useMemo(() => {
-    const creditors = [];
-    const debtors = [];
-
-    Object.entries(balances).forEach(([id, amount]) => {
-      if (amount > 0.5) {
-        creditors.push({ id, amount }); // others owe this person
-      } else if (amount < -0.5) {
-        debtors.push({ id, amount: -amount }); // this person owes others
-      }
-    });
-
-    const result = [];
-    let i = 0;
-    let j = 0;
-
-    while (i < debtors.length && j < creditors.length) {
-      const debtor = debtors[i];
-      const creditor = creditors[j];
-      const amt = Math.min(debtor.amount, creditor.amount);
-
-      if (amt > 0.5) {
-        result.push({
-          from: debtor.id,
-          to: creditor.id,
-          amount: amt
-        });
-      }
-
-      debtor.amount -= amt;
-      creditor.amount -= amt;
-
-      if (debtor.amount <= 0.5) i++;
-      if (creditor.amount <= 0.5) j++;
-    }
-
-    return result;
-  }, [balances]);
+  const getSummary = (person) => individualSummaries[person] || { owes: 0, owed: 0, net: 0, status: "settled" };
 
   return (
     <div className="page">
-      <h1>Split View</h1>
+      <h1>Split Expenses</h1>
       <p className="subtitle">
-        Split expenses between multiple people (like Splitwise). Add people in the
-        People page, then select them here to share any expense.
+        Split bills and track who owes what - just like Splitwise.
       </p>
 
-      {/* ADD SHARED EXPENSE */}
-      <div className="info-box">
-        <h2>Add Shared Expense</h2>
-        {people.length === 0 ? (
-          <p>
-            No people found. First add people in the <strong>People</strong> page.
-          </p>
+      <div className="balance-summary-section">
+        <h2>Group Balances</h2>
+
+        {summaryParticipants.length === 0 ? (
+          <div className="info-box">
+            <p>No expenses yet. Add your first shared expense below!</p>
+          </div>
         ) : (
           <>
-            <div className="form-grid">
-              <div className="form-group full-width">
-                <label>Description</label>
-                <input
-                  name="description"
-                  value={form.description}
-                  onChange={handleInputChange}
-                  placeholder="e.g., Dinner, Cab to college"
-                />
-              </div>
-              <div className="form-group">
-                <label>Total Amount (₹)</label>
-                <input
-                  type="number"
-                  name="totalAmount"
-                  value={form.totalAmount}
-                  onChange={handleInputChange}
-                  placeholder="e.g., 800"
-                />
-              </div>
-              <div className="form-group">
-                <label>Date</label>
-                <input
-                  type="date"
-                  name="date"
-                  value={form.date}
-                  onChange={handleInputChange}
-                />
-              </div>
-              <div className="form-group">
-                <label>Who paid?</label>
-                <select
-                  name="paidById"
-                  value={form.paidById}
-                  onChange={handleInputChange}
-                >
-                  <option value="">Select person</option>
-                  {people.map((p) => (
-                    <option key={p._id} value={p._id}>
-                      {p.name}
-                    </option>
+            <div className="balance-cards">
+              {summaryParticipants.map((person) => {
+                const summary = getSummary(person);
+                return (
+                  <div key={person} className={`balance-card balance-${summary.status}`}>
+                    <h3>{person}</h3>
+                    <div className="balance-amount">
+                      {summary.net > 0 ? (
+                        <span className="owed-amount">+{formatCurrency(summary.net)}</span>
+                      ) : summary.net < 0 ? (
+                        <span className="owes-amount">{formatCurrency(summary.net)}</span>
+                      ) : (
+                        <span className="settled-amount">0</span>
+                      )}
+                    </div>
+                    <div className="balance-details">
+                      <small>
+                        Owes: {formatCurrency(summary.owes)} | Owed: {formatCurrency(summary.owed)}
+                      </small>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {simplifiedBalances.length > 0 && (
+              <div className="settlement-section">
+                <h3>💰 Settlement Summary</h3>
+                <div className="settlement-list">
+                  {simplifiedBalances.map((transaction, index) => (
+                    <div key={index} className="settlement-item">
+                      <span className="settlement-text">
+                        <strong>{transaction.from}</strong> owes <strong>{transaction.to}</strong>
+                      </span>
+                      <span className="settlement-amount">{formatCurrency(transaction.amount)}</span>
+                    </div>
                   ))}
-                </select>
+                </div>
+              </div>
+            )}
+
+            <div className="group-stats">
+              <div className="stat-item">
+                <span className="stat-label">Total Expenses</span>
+                <span className="stat-value">{totalExpenses}</span>
+              </div>
+              <div className="stat-item">
+                <span className="stat-label">Total Amount</span>
+                <span className="stat-value">{formatCurrency(totalAmount)}</span>
+              </div>
+              <div className="stat-item">
+                <span className="stat-label">Participants</span>
+                <span className="stat-value">{summaryParticipants.length}</span>
               </div>
             </div>
-
-            <div className="form-group full-width" style={{ marginTop: "0.5rem" }}>
-              <label>Split between (participants)</label>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.6rem" }}>
-                {people.map((p) => (
-                  <label
-                    key={p._id}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "0.25rem",
-                      fontSize: "0.85rem",
-                      padding: "0.25rem 0.6rem",
-                      borderRadius: "999px",
-                      border: "1px solid #4b5563",
-                      cursor: "pointer"
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={form.participantIds.includes(p._id)}
-                      onChange={() => toggleParticipant(p._id)}
-                      style={{ transform: "scale(0.9)" }}
-                    />
-                    <span>{p.name}</span>
-                  </label>
-                ))}
-              </div>
-              <p style={{ fontSize: "0.78rem", marginTop: "0.25rem", color: "#9ca3af" }}>
-                Amount will be split equally between selected people (including the
-                payer).
-              </p>
-            </div>
-
-            <button className="primary-button" onClick={handleSave}>
-              Save Shared Expense
-            </button>
           </>
         )}
       </div>
 
-      {/* BALANCES (net per person) */}
-      <h2 style={{ marginTop: "1.8rem", fontSize: "1rem" }}>Balances</h2>
-      {Object.keys(balances).length === 0 ? (
-        <p>No balances yet.</p>
-      ) : (
-        <div className="card-grid">
-          {Object.entries(balances).map(([personId, amount]) => {
-            const person = personMap[personId] || {};
-            if (amount > 0.5) {
-              return (
-                <div key={personId} className="summary-card">
-                  <h3>{person.name || "Unknown"}</h3>
-                  <p className="summary-value">₹ {amount.toFixed(0)}</p>
-                  <p className="summary-subtext">Others owe this amount</p>
-                </div>
-              );
-            }
-            if (amount < -0.5) {
-              return (
-                <div key={personId} className="summary-card">
-                  <h3>{person.name || "Unknown"}</h3>
-                  <p className="summary-value">₹ {(-amount).toFixed(0)}</p>
-                  <p className="summary-subtext">This person owes others</p>
-                </div>
-              );
-            }
-            return (
-              <div key={personId} className="summary-card">
-                <h3>{person.name || "Unknown"}</h3>
-                <p className="summary-value">₹ 0</p>
-                <p className="summary-subtext">Settled up</p>
-              </div>
-            );
-          })}
+      <div className="split-form-section">
+        <h2>Add Shared Expense</h2>
+
+        <div className="form-grid">
+          <div className="form-group full-width">
+            <label>Description</label>
+            <input
+              type="text"
+              name="description"
+              value={form.description}
+              onChange={handleChange}
+              placeholder="e.g., Dinner at restaurant, Movie tickets"
+            />
+          </div>
+
+          <div className="form-group">
+            <label>Total Amount ()</label>
+            <input
+              type="number"
+              name="totalAmount"
+              value={form.totalAmount}
+              onChange={handleChange}
+              placeholder="e.g., 1200"
+              min="0"
+            />
+          </div>
+
+          <div className="form-group">
+            <label>Date</label>
+            <input
+              type="date"
+              name="date"
+              value={form.date}
+              onChange={handleChange}
+            />
+          </div>
         </div>
-      )}
 
-      {/* TRANSFER SUGGESTIONS (pairwise like Splitwise) */}
-      <h2 style={{ marginTop: "1.5rem", fontSize: "1rem" }}>Who Owes Whom</h2>
-      {transfers.length === 0 ? (
-        <p>Everyone is settled up, no transfers needed.</p>
-      ) : (
-        <ul style={{ marginTop: "0.4rem", paddingLeft: "1rem" }}>
-          {transfers.map((t, idx) => {
-            const from = personMap[t.from]?.name || "Someone";
-            const to = personMap[t.to]?.name || "Someone";
-            return (
-              <li key={idx} style={{ marginBottom: "0.2rem", fontSize: "0.9rem" }}>
-                <strong>{from}</strong> owes <strong>{to}</strong> ₹
-                {t.amount.toFixed(0)}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+        <div className="participants-section">
+          <h3>Participants</h3>
 
-      {/* ALL SPLIT EXPENSES TABLE */}
-      <h2 style={{ marginTop: "1.5rem", fontSize: "1rem" }}>All Shared Expenses</h2>
+          <div className="participants-list">
+            {safeParticipants.map((participant, index) => (
+              <div key={index} className="participant-item">
+                <input
+                  type="text"
+                  value={participant}
+                  onChange={(e) => handleParticipantChange(index, e.target.value)}
+                  placeholder={`Person ${index + 1}`}
+                  className="participant-input"
+                />
+                {safeParticipants.length > 2 && (
+                  <button
+                    type="button"
+                    className="remove-participant-btn"
+                    onClick={() => removeParticipant(index)}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="add-participant-row">
+            <input
+              type="text"
+              value={form.newParticipant}
+              onChange={(e) => setForm((prev) => ({ ...prev, newParticipant: e.target.value }))}
+              placeholder="Add another person..."
+              className="add-participant-input"
+            />
+            <button
+              type="button"
+              className="add-participant-btn"
+              onClick={addParticipant}
+              disabled={!form.newParticipant?.trim()}
+            >
+              + Add
+            </button>
+          </div>
+
+          <div className="paid-by-section">
+            <label>Who paid?</label>
+            <select name="paidBy" value={form.paidBy} onChange={handleChange}>
+              <option value="">Select who paid</option>
+              {validParticipants.map((participant, index) => (
+                <option key={index} value={participant}>
+                  {participant}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {shareAmount > 0 && (
+            <div className="share-preview">
+              <p>
+                <strong>Each person pays:</strong> {formatCurrency(shareAmount)}
+              </p>
+              <small>
+                Split equally among {shareCount} people
+              </small>
+            </div>
+          )}
+        </div>
+
+        <button className="primary-button" onClick={handleSave}>
+          Save Shared Expense
+        </button>
+      </div>
+
+      <h2 style={{ marginTop: "2rem" }}>All Shared Expenses</h2>
       {splits.length === 0 ? (
         <p>No shared expenses yet.</p>
       ) : (
@@ -337,25 +333,20 @@ const SplitView = () => {
               <th>Date</th>
               <th>Description</th>
               <th>Paid By</th>
-              <th>Total (₹)</th>
-              <th>Participants & Shares</th>
+              <th>Total Amount</th>
+              <th>Participants</th>
+              <th>Share per Person</th>
             </tr>
           </thead>
           <tbody>
             {splits.map((s) => (
-              <tr key={s._id}>
-                <td>{s.date?.slice(0, 10)}</td>
-                <td>{s.description}</td>
-                <td>{s.paidBy?.name || "Unknown"}</td>
-                <td>{s.totalAmount}</td>
-                <td>
-                  {s.participants
-                    .map(
-                      (p) =>
-                        `${p.person?.name || "?"} (₹${p.share.toFixed(0)})`
-                    )
-                    .join(", ")}
-                </td>
+              <tr key={s._id || `${s.description}-${s.date}-${Math.random()}`}>
+                <td>{s.date?.slice(0, 10) || "-"}</td>
+                <td>{s.description || "-"}</td>
+                <td>{s.paidBy || "-"}</td>
+                <td>{formatCurrency(s.totalAmount || 0)}</td>
+                <td>{Array.isArray(s.participants) ? s.participants.filter((p) => p?.trim()).join(", ") : "-"}</td>
+                <td>{formatCurrency(s.sharePerPerson || s.sharePerStudent || 0)}</td>
               </tr>
             ))}
           </tbody>

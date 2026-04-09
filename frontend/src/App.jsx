@@ -1,102 +1,46 @@
-import React, { useContext } from "react";
-import { Routes, Route, Navigate } from "react-router-dom";
-import { AuthProvider, AuthContext } from "./AuthContext.jsx";
+import React, { useEffect, useState } from "react";
+import { Routes, Route } from "react-router-dom";
 import Navbar from "./components/Navbar.jsx";
-
-import Landing from "./pages/Landing.jsx";
-import Login from "./pages/Login.jsx";
-import Register from "./pages/Register.jsx";
-import Dashboard from "./pages/Dashboard.jsx";
+import Chatbot from "./components/Chatbot.jsx";import Home from "./pages/Home.jsx";import Dashboard from "./pages/Dashboard.jsx";
 import Expenses from "./pages/Expenses.jsx";
 import Budget from "./pages/Budget.jsx";
 import SplitView from "./pages/SplitView.jsx";
-import People from "./pages/People.jsx";
 import Profile from "./pages/Profile.jsx";
+import Login from "./pages/Login.jsx";
+import Register from "./pages/Register.jsx";
 
-const PrivateRoute = ({ children }) => {
-  const { user } = useContext(AuthContext);
-  if (!user) return <Navigate to="/login" replace />;
-  return children;
-};
+const App = () => {
+  const [theme, setTheme] = useState(() =>
+    localStorage.getItem("theme") || "dark"
+  );
 
-const AppInner = () => {
-  const { user } = useContext(AuthContext);
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("theme", theme);
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((current) => (current === "dark" ? "light" : "dark"));
+  };
 
   return (
     <div className="app-container">
-      {user && <Navbar />}
+      <Navbar theme={theme} toggleTheme={toggleTheme} />
       <main className="main-content">
         <Routes>
-          <Route path="/" element={<Landing />} />
-          <Route
-            path="/login"
-            element={user ? <Navigate to="/dashboard" replace /> : <Login />}
-          />
-          <Route
-            path="/register"
-            element={user ? <Navigate to="/dashboard" replace /> : <Register />}
-          />
-
-          <Route
-            path="/dashboard"
-            element={
-              <PrivateRoute>
-                <Dashboard />
-              </PrivateRoute>
-            }
-          />
-          <Route
-            path="/expenses"
-            element={
-              <PrivateRoute>
-                <Expenses />
-              </PrivateRoute>
-            }
-          />
-          <Route
-            path="/budget"
-            element={
-              <PrivateRoute>
-                <Budget />
-              </PrivateRoute>
-            }
-          />
-          <Route
-            path="/split"
-            element={
-              <PrivateRoute>
-                <SplitView />
-              </PrivateRoute>
-            }
-          />
-          <Route
-            path="/people"
-            element={
-              <PrivateRoute>
-                <People />
-              </PrivateRoute>
-            }
-          />
-          <Route
-            path="/profile"
-            element={
-              <PrivateRoute>
-                <Profile />
-              </PrivateRoute>
-            }
-          />
-
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="/" element={<Home />} />
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/expenses" element={<Expenses />} />
+          <Route path="/budget" element={<Budget />} />
+          <Route path="/split" element={<SplitView />} />
+          <Route path="/profile" element={<Profile />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
         </Routes>
       </main>
+      <Chatbot />
     </div>
   );
 };
-
-const App = () => (
-  <AuthProvider>
-    <AppInner />
-  </AuthProvider>
-);
 
 export default App;

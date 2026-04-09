@@ -1,36 +1,47 @@
 import React, { useEffect, useState } from "react";
 import api from "../api/axios";
 
+const CATEGORIES = [
+  "Food & Dining",
+  "Travel & Transport",
+  "Books & Stationery",
+  "Rent & Utilities",
+  "Subscriptions",
+  "Shopping",
+  "Others"
+];
+
 const Budget = () => {
   const [budget, setBudget] = useState(null);
   const [form, setForm] = useState({
     month: new Date().getMonth() + 1,
     year: new Date().getFullYear(),
     totalBudget: "",
-    categoryBudgets: ""
+    categoryBudgets: []
+  });
+  const [categoryForm, setCategoryForm] = useState({
+    category: CATEGORIES[0],
+    amount: ""
   });
 
-  const loadBudget = async () => {
-    try {
-      const res = await api.get("/budget");
-      if (res.data) {
-        setBudget(res.data);
-        setForm({
-          month: res.data.month,
-          year: res.data.year,
-          totalBudget: res.data.totalBudget,
-          categoryBudgets: (res.data.categoryBudgets || [])
-            .map((c) => `${c.category}:${c.amount}`)
-            .join(", ")
-        });
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
   useEffect(() => {
-    loadBudget();
+    const fetchBudget = async () => {
+      try {
+        const res = await api.get("/budget");
+        if (res.data) {
+          setBudget(res.data);
+          setForm({
+            month: res.data.month,
+            year: res.data.year,
+            totalBudget: res.data.totalBudget,
+            categoryBudgets: res.data.categoryBudgets || []
+          });
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    };
+    fetchBudget();
   }, []);
 
   const handleChange = (e) => {
@@ -38,30 +49,66 @@ const Budget = () => {
     setForm((prev) => ({ ...prev, [name]: value }));
   };
 
+  const handleCategoryFormChange = (e) => {
+    const { name, value } = e.target;
+    setCategoryForm((prev) => ({ ...prev, [name]: value }));
+  };
+
+  const addCategoryBudget = () => {
+    if (!categoryForm.category || !categoryForm.amount) {
+      alert("Please select a category and enter an amount");
+      return;
+    }
+
+    // Check if category already exists
+    const exists = form.categoryBudgets.some(cb => cb.category === categoryForm.category);
+    if (exists) {
+      alert(`${categoryForm.category} already added`);
+      return;
+    }
+
+    setForm((prev) => ({
+      ...prev,
+      categoryBudgets: [
+        ...prev.categoryBudgets,
+        {
+          category: categoryForm.category,
+          amount: Number(categoryForm.amount)
+        }
+      ]
+    }));
+
+    // Reset category form
+    setCategoryForm({
+      category: CATEGORIES[0],
+      amount: ""
+    });
+  };
+
+  const removeCategoryBudget = (category) => {
+    setForm((prev) => ({
+      ...prev,
+      categoryBudgets: prev.categoryBudgets.filter(cb => cb.category !== category)
+    }));
+  };
+
   const handleSave = async () => {
     try {
-      const categoryBudgets = form.categoryBudgets
-        ? form.categoryBudgets.split(",").map((entry) => {
-            const [category, amount] = entry.split(":").map((x) => x.trim());
-            return { category, amount: Number(amount || 0) };
-          })
-        : [];
-
       const body = {
         month: Number(form.month),
         year: Number(form.year),
         totalBudget: Number(form.totalBudget),
-        categoryBudgets
+        categoryBudgets: form.categoryBudgets
       };
-
       const res = await api.post("/budget", body);
       setBudget(res.data);
-      alert("Budget saved");
+      alert("Budget saved successfully");
     } catch (err) {
       console.error(err);
       alert("Error saving budget");
     }
   };
+
 
   return (
     <div className="page">
@@ -90,6 +137,8 @@ const Budget = () => {
             name="month"
             value={form.month}
             onChange={handleChange}
+            min="1"
+            max="12"
           />
         </div>
 
@@ -100,6 +149,7 @@ const Budget = () => {
             name="year"
             value={form.year}
             onChange={handleChange}
+            min="2020"
           />
         </div>
 
@@ -110,19 +160,79 @@ const Budget = () => {
             name="totalBudget"
             value={form.totalBudget}
             onChange={handleChange}
-            placeholder="e.g., 5000"
+            placeholder="e.g., 50000"
           />
+        </div>
+      </div>
+
+      {/* Category Budget Section */}
+      <div className="category-budget-section">
+        <h2>Category-wise Budgets (Optional)</h2>
+        
+        <div className="category-budget-form">
+          <div className="form-group">
+            <label>Select Category</label>
+            <select
+              value={categoryForm.category}
+              onChange={handleCategoryFormChange}
+              name="category"
+            >
+              {CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="form-group">
+            <label>Amount (₹)</label>
+            <input
+              type="number"
+              name="amount"
+              value={categoryForm.amount}
+              onChange={handleCategoryFormChange}
+              placeholder="e.g., 5000"
+              min="0"
+            />
+          </div>
+
+          <button
+            type="button"
+            className="add-category-button"
+            onClick={addCategoryBudget}
+          >
+            + Add Category
+          </button>
         </div>
 
-        <div className="form-group full-width">
-          <label>Category Budgets (optional)</label>
-          <textarea
-            name="categoryBudgets"
-            value={form.categoryBudgets}
-            onChange={handleChange}
-            placeholder="Example: Food & Dining:2000, Travel:1000, Books:500"
-          />
-        </div>
+        {/* List of Added Categories */}
+        {form.categoryBudgets.length > 0 && (
+          <div className="category-budget-list">
+            <h3>Added Categories</h3>
+            <div className="category-items">
+              {form.categoryBudgets.map((cb) => (
+                <div key={cb.category} className="category-budget-item">
+                  <div className="category-budget-info">
+                    <span className="category-budget-name">{cb.category}</span>
+                    <span className="category-budget-amount">₹ {cb.amount.toLocaleString('en-IN')}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="remove-category-button"
+                    onClick={() => removeCategoryBudget(cb.category)}
+                  >
+                    ✕ Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="category-budget-summary">
+              <strong>Total Category Budgets:</strong>
+              <span>₹ {form.categoryBudgets.reduce((sum, cb) => sum + cb.amount, 0).toLocaleString('en-IN')}</span>
+            </div>
+          </div>
+        )}
       </div>
 
       <button className="primary-button" onClick={handleSave}>
